@@ -11,7 +11,7 @@ import os
 import modal
 
 from prompts import (
-    ADAPTER_V1,
+    ADAPTER_V2,
     BASE_MODEL,
     LABEL_FIRST_TOKEN_IDS,
     LABELS,
@@ -28,8 +28,8 @@ from prompts import (
 logger = logging.getLogger("query_router")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-# Override here only when deploying a new validated adapter (do NOT overwrite v1 on HF).
-ADAPTER = ADAPTER_V1
+# Serve validated v2 adapter (Epoch 3) from its dedicated repo; live v1 repo stays untouched.
+ADAPTER = ADAPTER_V2
 
 # Leave disabled (None) until validation macro F1 proves a threshold actually helps.
 DEFAULT_CONFIDENCE_THRESHOLD: float | None = None
