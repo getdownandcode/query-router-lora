@@ -36,6 +36,42 @@ SAMPLE_QUESTIONS: list[str] = [
 ]
 
 
+def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    return (url.scheme.lower(), (url.host or "").lower(), url.port)
+
+
+def _post_with_safe_redirects(
+    client: httpx.Client,
+    url: str,
+    json_body: dict[str, str],
+    headers: dict[str, str],
+    max_redirects: int = 5,
+) -> httpx.Response:
+    """POST while stripping auth headers on any cross-origin redirect.
+
+    httpx strips ``Authorization`` on cross-origin redirects, but forwards
+    ``X-API-Key`` verbatim unless we follow redirects explicitly.
+    """
+    current_url = httpx.URL(url)
+    initial_origin = _origin(current_url)
+    current_headers = dict(headers)
+
+    for _ in range(max_redirects + 1):
+        response = client.post(current_url, json=json_body, headers=current_headers, follow_redirects=False)
+        if not response.is_redirect or "location" not in response.headers:
+            return response
+        next_url = current_url.join(response.headers["location"])
+        if _origin(next_url) != initial_origin:
+            current_headers = {
+                k: v for k, v in current_headers.items() if k.lower() not in ("x-api-key", "authorization")
+            }
+        # Preserve POST body only for 307/308; follow standard redirect semantics otherwise.
+        if response.status_code not in (307, 308):
+            return client.get(next_url, headers=current_headers, follow_redirects=False)
+        current_url = next_url
+    raise httpx.TooManyRedirects("Exceeded max redirects", request=response.request)
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -77,7 +113,7 @@ def _send_request(
     timestamp = _utc_now_iso()
     start = time.perf_counter()
     try:
-        response = client.post(url, json={"question": question}, headers=headers)
+        response = _post_with_safe_redirects(client, url, {"question": question}, headers)
     except httpx.HTTPError as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         return {
@@ -385,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
             "waiting >120s idle or hitting a freshly deployed app."
         )
 
-    with httpx.Client(timeout=args.timeout_s, follow_redirects=True) as client:
+    with httpx.Client(timeout=args.timeout_s, follow_redirects=False) as client:
         result = run_benchmark(
             client=client,
             url=args.url,

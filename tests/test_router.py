@@ -243,3 +243,28 @@ def test_benchmark_helpers_and_mock_transport():
     assert res["status_counts"]["200"] == 3
     assert res["summary"]["count"] == 3
     assert calls[0].headers["x-api-key"] == "test-key-never-stored"
+
+
+def test_benchmark_strips_api_key_on_cross_origin_redirect():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("x-api-key")))
+        if request.url.host == "a.example":
+            return httpx.Response(307, headers={"Location": "https://b.example/route"})
+        return httpx.Response(200, json={"route": "sql", "confidence": 0.9})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        res = benchmark.run_benchmark(
+            client=client,
+            url="https://a.example/route",
+            runs=1,
+            warmup=0,
+            api_key="super-secret",
+        )
+
+    assert res["summary"]["count"] == 1
+    assert seen == [
+        ("https://a.example/route", "super-secret"),
+        ("https://b.example/route", None),
+    ]

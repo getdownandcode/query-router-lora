@@ -74,6 +74,7 @@ with image.imports():
 class Router:
     @modal.enter()
     def load(self):
+        import torch
         from peft import PeftModel
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -99,7 +100,9 @@ class Router:
             max_requests=int(os.environ.get("RATE_LIMIT_MAX_REQUESTS", RATE_LIMIT_MAX_REQUESTS)),
             window_seconds=float(os.environ.get("RATE_LIMIT_WINDOW_SECONDS", RATE_LIMIT_WINDOW_SECONDS)),
         )
-        base = AutoModelForCausalLM.from_pretrained(BASE_MODEL).to("cpu")
+        # Explicitly use float32 to match Kaggle eval and avoid slow emulated bfloat16 on CPU
+        # (transformers v5 defaults to dtype="auto" and Qwen3-0.6B config specifies bfloat16).
+        base = AutoModelForCausalLM.from_pretrained(BASE_MODEL, dtype=torch.float32).to("cpu")
         self.model = PeftModel.from_pretrained(base, ADAPTER).eval()
         logger.info(
             "Loaded base=%s adapter=%s threshold=%s rate_limit=%d/%ss",
