@@ -33,7 +33,7 @@ flowchart LR
 ## Honest Data Disclosure
 
 - The original 800 train / 100 val rows inside `router_finetune.ipynb` are template-generated, and the original 60 test rows were written separately in the notebook.
-- **`data/train_varied.jsonl` (240 rows) and `data/val_varied.jsonl` (100 rows) were AI-drafted and reviewed by me.** They were drafted independently using disjoint company pools (`train_varied`, `val_varied`, `old_train`, and `old_test` share zero companies) and checked for exact overlaps and near-duplicates.
+- **`data/train_varied.jsonl` (240 rows) and `data/val_varied.jsonl` (100 rows) were AI-drafted (pending human review).** They were drafted independently using disjoint company pools (`train_varied`, `val_varied`, `old_train`, and `old_test` share zero companies) and checked for exact overlaps and near-duplicates.
 - `data/test_fresh.jsonl` is intentionally left empty so I can write 100+ real test queries by hand.
 
 ## Run 1 Results (Measured Baseline — Kaggle T4)
