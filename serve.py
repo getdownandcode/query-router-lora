@@ -4,7 +4,9 @@ Run locally to deploy (only when ready): modal deploy serve.py
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import math
 import os
 import modal
 
@@ -13,8 +15,10 @@ from prompts import (
     BASE_MODEL,
     LABEL_FIRST_TOKEN_IDS,
     LABELS,
+    SlidingWindowLimiter,
     apply_confidence_threshold,
     build_messages,
+    check_api_key,
     confidence_for_route,
     label_probs_from_logits,
     parse_label,
@@ -40,6 +44,11 @@ def _read_confidence_threshold() -> float | None:
         raise ValueError(f"CONFIDENCE_THRESHOLD must be in [0, 1], got {val}")
     return val
 
+# Modal secret holding ROUTER_API_KEY (create once via: modal secret create query-router-auth ROUTER_API_KEY=...)
+AUTH_SECRET_NAME = "query-router-auth"
+RATE_LIMIT_MAX_REQUESTS = 30
+RATE_LIMIT_WINDOW_SECONDS = 60.0
+
 image = (
     modal.Image.debian_slim()
     .pip_install("torch", "transformers", "peft", "accelerate", "fastapi[standard]")
@@ -47,8 +56,21 @@ image = (
 )
 app = modal.App("query-router", image=image)
 
+with image.imports():
+    import fastapi
+    from fastapi.responses import JSONResponse
+    from starlette.concurrency import run_in_threadpool
 
-@app.cls(cpu=2, memory=4096, scaledown_window=120)
+
+# max_containers=1 keeps the in-memory sliding-window rate limit exact across all requests.
+# Tradeoff: limits horizontal scaling and resets on container cold start (use modal.Dict/Redis to scale out).
+@app.cls(
+    cpu=2,
+    memory=4096,
+    scaledown_window=120,
+    max_containers=1,
+    secrets=[modal.Secret.from_name(AUTH_SECRET_NAME, required_keys=["ROUTER_API_KEY"])],
+)
 class Router:
     @modal.enter()
     def load(self):
@@ -72,18 +94,24 @@ class Router:
         self.label_token_ids = runtime_first_ids
 
         self.confidence_threshold = _read_confidence_threshold()
+        self.expected_api_key = os.environ.get("ROUTER_API_KEY", "").strip()
+        self.limiter = SlidingWindowLimiter(
+            max_requests=int(os.environ.get("RATE_LIMIT_MAX_REQUESTS", RATE_LIMIT_MAX_REQUESTS)),
+            window_seconds=float(os.environ.get("RATE_LIMIT_WINDOW_SECONDS", RATE_LIMIT_WINDOW_SECONDS)),
+        )
         base = AutoModelForCausalLM.from_pretrained(BASE_MODEL).to("cpu")
         self.model = PeftModel.from_pretrained(base, ADAPTER).eval()
-        logger.info("Loaded base=%s adapter=%s threshold=%s", BASE_MODEL, ADAPTER, self.confidence_threshold)
+        logger.info(
+            "Loaded base=%s adapter=%s threshold=%s rate_limit=%d/%ss",
+            BASE_MODEL,
+            ADAPTER,
+            self.confidence_threshold,
+            self.limiter.max_requests,
+            self.limiter.window_seconds,
+        )
 
-    @modal.fastapi_endpoint(method="POST")
-    def route(self, body: dict):
+    def _infer(self, question: str) -> dict:
         import torch
-        from fastapi.responses import JSONResponse
-
-        question, err = validate_question(body)
-        if err is not None:
-            return JSONResponse(status_code=400, content={"error": err})
 
         msgs = build_messages(question)
         text = self.tok.apply_chat_template(
@@ -122,3 +150,37 @@ class Router:
             "probs": {k: round(v, 4) for k, v in probs.items()},
             "fallback_applied": fallback_applied,
         }
+
+    @modal.fastapi_endpoint(method="POST")
+    async def route(self, request: fastapi.Request):
+        ok, status_code, auth_err = check_api_key(
+            self.expected_api_key,
+            request.headers.get("x-api-key"),
+            request.headers.get("authorization"),
+        )
+        if not ok:
+            logger.warning("Auth rejected status=%d reason=%s", status_code, auth_err)
+            return JSONResponse(status_code=status_code, content={"error": auth_err})
+
+        # Key buckets by a SHA-256 prefix of the authenticated API key (avoids spoofable IP headers).
+        key_id = hashlib.sha256(self.expected_api_key.encode("utf-8")).hexdigest()[:16]
+        allowed, retry_after = self.limiter.allow(key_id)
+        if not allowed:
+            retry_header = str(max(1, math.ceil(retry_after)))
+            logger.warning("Rate limit hit for key_id=%s retry_after=%s", key_id, retry_header)
+            return JSONResponse(
+                status_code=429,
+                content={"error": "Rate limit exceeded"},
+                headers={"Retry-After": retry_header},
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(status_code=400, content={"error": "Request body must be valid JSON"})
+
+        question, err = validate_question(body)
+        if err is not None:
+            return JSONResponse(status_code=400, content={"error": err})
+
+        return await run_in_threadpool(self._infer, question)
