@@ -1,0 +1,8 @@
+# Local development, Modal CLI, evaluation checks, and benchmarking.
+# Heavy ML deps (torch, transformers, peft, trl, datasets, mlflow) run on Kaggle
+# and inside Modal's Linux container image defined in serve.py.
+modal==1.7.1
+httpx==0.29.0
+numpy==2.6.0
+scikit-learn==1.10.0
+pytest==9.2.0
