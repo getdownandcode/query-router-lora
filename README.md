@@ -72,28 +72,49 @@ Half of Run 1's errors (**3 of 6**) were false `refuse` predictions on answerabl
 
 ---
 
-## Run 1 vs Run 2 (Improvement Comparison)
+## Run 1 vs Run 2 (Measured Improvement Comparison)
 
-Only actually measured numbers are filled in. Run 2 cells stay `TBD` until the updated Kaggle notebook runs (including any runs that get worse).
+Both runs executed on Kaggle GPU T4 with identical prompt (`SYSTEM`, `LABELS`, `enable_thinking=False`), LoRA config (`r=8, alpha=16, dropout=0.05, q/k/v/o_proj`), learning rate (`2e-4`), and batch size (`16`). Run 2 trained on `1,040` rows (`800` template + `240` varied) for `195` steps (`1m 37s`). Adapter saved to `/kaggle/working/adapter.zip` (not pushed to Hugging Face yet; `AmarKP/query-router-lora` remains live and untouched).
 
-| Metric / Experiment | Run 1 (v1, template data, 3 ep) | Run 2 (v2, +240 varied, best ep) | Delta | Status |
+| Metric / Experiment | Run 1 (v1, 800 template, 3 ep) | Run 2 (v2, 1,040 combined) | Delta | Notes |
 |---|---:|---:|---:|---|
-| TF-IDF macro F1 (`old_test`, 60) | 0.610260 | TBD | TBD | Re-run on v1 & v2 data |
-| TF-IDF macro F1 (`val_varied` / `test_fresh`) | — | TBD | TBD | Fair baseline on new sets |
-| Base `Qwen/Qwen3-0.6B` (`old_test`, 60) | 0.132601 | TBD | TBD | Re-score on same splits |
-| LoRA v1 macro F1 (`val_old`, 100 template) | 0.960 | — | — | Old template-only val |
-| LoRA v1 macro F1 (`val_varied`, 100 varied) | TBD (re-score) | — | — | Fair before/after baseline |
-| LoRA v1 macro F1 (`old_test`, 60) | 0.899485 (acc 0.900) | — | — | Live adapter (`AmarKP/query-router-lora`) |
-| LoRA v1 macro F1 (`test_fresh`, 100+ manual) | TBD (re-score) | — | — | After `test_fresh.jsonl` is written |
-| LoRA v2 — Epoch 1 (`val_varied` / `val_combined`) | — | TBD | TBD | Validation-only selection |
-| LoRA v2 — Epoch 2 (`val_varied` / `val_combined`) | — | TBD | TBD | Validation-only selection |
-| LoRA v2 — Epoch 3 (`val_varied` / `val_combined`) | — | TBD | TBD | Validation-only selection |
-| LoRA v2 — Confidence threshold sweep (val only) | — | TBD | TBD | Leave off if it doesn't help |
-| LoRA v2 — Winner (`old_test`, 60) | 0.899485 | TBD | TBD | Read once after selection |
-| LoRA v2 — Winner (`test_fresh`, 100+ manual) | TBD | TBD | TBD | Real out-of-distribution score |
-| LoRA v2 — p95 latency (Kaggle GPU) | 228.862 ms | TBD | TBD | Same eval harness |
+| TF-IDF `old_train` (800) → `val_old` / `val_varied` / `val_combined` / `old_test` | `old_test`: 0.610260 | 0.450 / **0.500** / 0.491 / 0.625 | +0.015 (old_test) | Re-run baseline |
+| TF-IDF `new_train` (1,040) → `val_old` / `val_varied` / `val_combined` / `old_test` | — | 0.492 / **0.791** / 0.670 / **0.708** | +0.291 (`val_varied`) | Varied data alone helps TF-IDF hugely |
+| Base `Qwen/Qwen3-0.6B` (`val_old` / `val_varied` / `val_combined` / `old_test`) | `old_test`: 0.132601 | 0.100 / 0.100 / 0.100 / 0.133 | 0.000 | p95 `110.584 ms` on `old_test` |
+| LoRA v1 live adapter (`val_old` / `val_varied` / `val_combined` / `old_test`) | `val_old`: 0.960 / `old_test`: 0.899485 | 0.960 / **0.854** / 0.907 / 0.899 | −0.106 (`val_old`→`val_varied`) | Proves v1 loses accuracy on varied phrasing |
+| LoRA v2 — Epoch 1 (`checkpoint-65`, val only) | — | `val_old`: 0.990 / `val_varied`: 0.833 / `val_comb`: 0.911 | — | acc `0.910`, `0` invalid, p95 `198.046 ms` |
+| LoRA v2 — Epoch 2 (`checkpoint-130`, val only) | — | `val_old`: 0.951 / **`val_varied`: 0.910** / `val_comb`: 0.930 | **+0.056** vs v1 (`val_varied`) | Best on varied queries! acc `0.930`, p95 `207.025 ms` |
+| LoRA v2 — Epoch 3 (`checkpoint-195`, auto-picked) | — | `val_old`: 0.980 / `val_varied`: 0.888 / **`val_comb`: 0.934** | **+0.027** vs v1 (`val_comb`) | acc `0.935`, `0` invalid, p95 `187.449 ms` |
+| LoRA v2 — Epoch 3 + `thr=0.80` (val only) | — | `val_varied`: 0.898 / **`val_comb`: 0.939** | **+0.0055** vs raw ep3 | Redirected 1/100 varied, 3/200 combined |
+| LoRA v2 — Epoch 3 (`old_test`, 60, raw) | 0.899485 (acc 0.900) | **0.983** (acc **0.983**, 59/60) | **+0.084** | 0 invalid, p95 `196.29 ms` (1 error: Lupin `both→sql`, conf `0.747`) |
+| LoRA v2 — Epoch 3 + `thr=0.80` (`old_test`, 60) | — | **1.000** (acc **1.000**, 60/60) | **+0.101** vs v1 | Redirected that 1 Lupin error (`0.747 < 0.80`) |
+| Any model on `test_fresh.jsonl` (100+ manual) | — | TBD | TBD | Still empty — write by hand for unbiased score |
 | Modal CPU cold start (live, >120s idle) | — | TBD | — | Run `scripts/benchmark.py --cold-start` |
 | Modal CPU warm p95 (50 calls) | — | TBD | — | Run `scripts/benchmark.py --runs 50` |
+
+### Run 2 Training Loss & Validation Loss (Fixed Overfitting!)
+
+| Epoch | Training Loss | Validation Loss | Entropy | Mean Token Accuracy | Num Tokens |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0.081996 | 0.117331 | 0.090257 | 0.959314 | 75,772 |
+| 2 | 0.041718 | 0.109926 | 0.043518 | 0.965980 | 151,544 |
+| 3 | 0.000201 | **0.098417** | 0.018958 | **0.974814** | 227,316 |
+
+Unlike Run 1 (where val loss jumped **1.73×** from `0.0254 → 0.0438`), Run 2's val loss **improved every epoch** (`0.1173 → 0.1099 → 0.0984`). *(Note: val loss magnitude isn't directly comparable to Run 1 because Run 2 validates on the harder 200-row combined set.)*
+
+**Honest epoch nuance:** Epoch 3 narrowly won `val_combined` (`0.9339` vs `0.9304`), so auto-selection picked Epoch 3 — but **Epoch 2 scored higher on `val_varied`** (`0.9098` vs `0.8879`, +2.2 F1 points). Both are worth re-checking once `data/test_fresh.jsonl` is populated.
+
+### Run 2 Confidence Threshold Sweep (Epoch 3, Validation ONLY — including worse thresholds!)
+
+| Threshold | `val_varied` Macro F1 | `val_varied` Acc | Redirected (`val_varied`) | `val_combined` Macro F1 | `val_combined` Acc | Redirected (`val_combined`) |
+|---|---:|---:|---:|---:|---:|---:|
+| `None` (off) | 0.8879 | 0.89 | 0 | 0.9339 | 0.935 | 0 |
+| `0.50` / `0.55` | 0.8879 | 0.89 | 0 | 0.9341 | 0.935 | 1 |
+| `0.60`–`0.75` | 0.8982 | 0.90 | 1 | 0.9391 | 0.940 | 2 |
+| **`0.80` / `0.85`** | **0.8982** | **0.90** | 1 | **0.9394** | **0.940** | 3 |
+| `0.90` / `0.95` *(worse)* | 0.8711 | 0.87 | 4 | 0.9255 | 0.925 | 6 |
+
+> **Important caveat on `1.000`:** `old_test` has only **60 rows**, and `train_varied`/`val_varied` were AI-drafted. Treat `0.983` / `1.000` on `old_test` as encouraging but **not** proof of 100% real-world accuracy until scored on your hand-written `data/test_fresh.jsonl` (100+ rows). Thresholds `0.90` and `0.95` hurt validation F1 by over-redirecting `documents`/`sql` queries to `both`.
 
 ## Important Technical Notes Learned
 
